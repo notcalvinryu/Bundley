@@ -148,47 +148,21 @@ async function ensureMetafieldDefinition(admin: AdminGraphql) {
   );
 }
 
-// Mirror an offer to its product metafield. Active offers write the tier JSON;
-// non-active or product-less offers clear it so the widget/discount disappear.
-export async function syncOfferToMetafield(
-  admin: AdminGraphql,
-  offer: OfferWithTiers,
-) {
-  if (!offer.productId) return;
-
-  await ensureMetafieldDefinition(admin);
-
-  // The widget renders wherever the config lives, so write it to the offer's
-  // product AND to every product included in a "complete the bundle" break.
+// Every product an offer's config must live on: its own product plus every
+// product included in a "complete the bundle" break.
+export function offerProductIds(offer: OfferWithTiers): string[] {
   const bundleProductIds = offer.tiers.flatMap((tier) =>
     sanitizeBundleItems(tier.bundleItems ? JSON.parse(tier.bundleItems) : [])
       .map((item) => item.productId)
       .filter(Boolean),
   );
-  const targets = Array.from(new Set([offer.productId, ...bundleProductIds]));
+  return Array.from(
+    new Set([offer.productId, ...bundleProductIds].filter(Boolean) as string[]),
+  );
+}
 
-  if (offer.status !== "ACTIVE") {
-    await admin(
-      `#graphql
-      mutation ClearQb($metafields: [MetafieldIdentifierInput!]!) {
-        metafieldsDelete(metafields: $metafields) {
-          deletedMetafields { key }
-        }
-      }`,
-      {
-        variables: {
-          metafields: targets.map((ownerId) => ({
-            ownerId,
-            namespace: METAFIELD_NAMESPACE,
-            key: METAFIELD_KEY,
-          })),
-        },
-      },
-    );
-    return;
-  }
-
-  const value = JSON.stringify(
+function offerMetafieldValue(offer: OfferWithTiers): string {
+  return JSON.stringify(
     toMetafield({
       title: offer.title,
       type: normalizeOfferType(offer.type),
@@ -198,9 +172,7 @@ export async function syncOfferToMetafield(
       imageUrl: offer.imageUrl,
       basePrice: offer.basePrice,
       headerText: offer.headerText,
-      theme: normalizeTheme(
-        offer.theme ? JSON.parse(offer.theme) : null,
-      ),
+      theme: normalizeTheme(offer.theme ? JSON.parse(offer.theme) : null),
       tiers: offer.tiers.map((tier) => ({
         quantity: tier.quantity,
         getQuantity: tier.getQuantity,
@@ -217,27 +189,122 @@ export async function syncOfferToMetafield(
       })),
     }),
   );
+}
 
-  await admin(
-    `#graphql
-    mutation SetQb($metafields: [MetafieldsSetInput!]!) {
-      metafieldsSet(metafields: $metafields) {
-        metafields { id }
-        userErrors { field message }
-      }
-    }`,
-    {
-      variables: {
-        metafields: targets.map((ownerId) => ({
-          ownerId,
-          namespace: METAFIELD_NAMESPACE,
-          key: METAFIELD_KEY,
-          type: "json",
-          value,
-        })),
-      },
-    },
-  );
+async function runMutation(
+  admin: AdminGraphql,
+  query: string,
+  variables: Record<string, unknown>,
+  resultKey: string,
+): Promise<string | null> {
+  const resp = await admin(query, { variables });
+  const json: any = await resp.json();
+  if (json?.errors?.length) {
+    return json.errors.map((e: any) => e?.message).join("; ");
+  }
+  const userErrors = json?.data?.[resultKey]?.userErrors ?? [];
+  if (userErrors.length) {
+    return userErrors.map((e: any) => e?.message).join("; ");
+  }
+  return null;
+}
+
+// Mirror offers to their product metafields. The metafield on a product is
+// derived from ALL active offers in the shop (not just the one being saved), so
+// saving/pausing/deleting one offer can never wipe out another active offer
+// that shares a product (a second offer on the same product, or a product used
+// as a bundle ingredient). Per product: an active offer anchored on it wins,
+// otherwise an active offer that includes it as a bundle ingredient, otherwise
+// the metafield is cleared. `extraProductIds` covers products an offer used to
+// be on before this save (so they're cleaned up or re-derived too).
+export async function syncOfferToMetafield(
+  admin: AdminGraphql,
+  offer: OfferWithTiers,
+  extraProductIds: string[] = [],
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const targets = Array.from(
+      new Set([...offerProductIds(offer), ...extraProductIds]),
+    );
+    if (targets.length === 0) return { ok: true };
+
+    await ensureMetafieldDefinition(admin);
+
+    const others = await prisma.offer.findMany({
+      where: { shop: offer.shop, status: "ACTIVE", NOT: { id: offer.id } },
+      orderBy: { updatedAt: "desc" },
+      include: { tiers: { orderBy: { position: "asc" } } },
+    });
+    // The offer being saved is considered with its in-memory state, first.
+    const active: OfferWithTiers[] =
+      offer.status === "ACTIVE" ? [offer, ...others] : others;
+
+    const toSet = new Map<string, string>(); // product id -> JSON value
+    const toClear: string[] = [];
+    for (const productId of targets) {
+      const anchor = active.find((o) => o.productId === productId);
+      const owner =
+        anchor ?? active.find((o) => offerProductIds(o).includes(productId));
+      if (owner) toSet.set(productId, offerMetafieldValue(owner));
+      else toClear.push(productId);
+    }
+
+    const errors: string[] = [];
+    const setEntries = Array.from(toSet.entries());
+    for (let i = 0; i < setEntries.length; i += 25) {
+      const err = await runMutation(
+        admin,
+        `#graphql
+        mutation SetQb($metafields: [MetafieldsSetInput!]!) {
+          metafieldsSet(metafields: $metafields) {
+            metafields { id }
+            userErrors { field message }
+          }
+        }`,
+        {
+          metafields: setEntries.slice(i, i + 25).map(([ownerId, value]) => ({
+            ownerId,
+            namespace: METAFIELD_NAMESPACE,
+            key: METAFIELD_KEY,
+            type: "json",
+            value,
+          })),
+        },
+        "metafieldsSet",
+      );
+      if (err) errors.push(err);
+    }
+    for (let i = 0; i < toClear.length; i += 25) {
+      const err = await runMutation(
+        admin,
+        `#graphql
+        mutation ClearQb($metafields: [MetafieldIdentifierInput!]!) {
+          metafieldsDelete(metafields: $metafields) {
+            deletedMetafields { key }
+            userErrors { field message }
+          }
+        }`,
+        {
+          metafields: toClear.slice(i, i + 25).map((ownerId) => ({
+            ownerId,
+            namespace: METAFIELD_NAMESPACE,
+            key: METAFIELD_KEY,
+          })),
+        },
+        "metafieldsDelete",
+      );
+      if (err) errors.push(err);
+    }
+
+    if (errors.length) {
+      console.error("Bundley metafield sync failed:", errors.join("; "));
+      return { ok: false, error: errors.join("; ") };
+    }
+    return { ok: true };
+  } catch (error: any) {
+    console.error("Bundley metafield sync threw:", error?.message ?? error);
+    return { ok: false, error: String(error?.message ?? error) };
+  }
 }
 
 // The discount only applies once a DiscountAutomaticApp backed by our function

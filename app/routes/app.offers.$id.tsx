@@ -41,6 +41,7 @@ import {
   deleteOffer,
   getOffer,
   syncOfferToMetafield,
+  offerProductIds,
   ensureDiscountActivated,
 } from "../models/offer.server";
 import {
@@ -212,6 +213,10 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
   const errors = validateOffer(input);
   if (errors.length > 0) return { errors };
 
+  // Products this offer was on before the save, so they're re-derived/cleaned.
+  const before =
+    params.id === "new" ? null : await getOffer(session.shop, params.id!);
+
   const saved =
     params.id === "new"
       ? await createOffer(session.shop, input)
@@ -219,7 +224,17 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
 
   if (!saved) throw new Response("Offer not found", { status: 404 });
 
-  await syncOfferToMetafield(admin.graphql, saved);
+  const sync = await syncOfferToMetafield(
+    admin.graphql,
+    saved,
+    before ? offerProductIds(before) : [],
+  );
+  if (!sync.ok) {
+    return {
+      savedId: saved.id,
+      warning: `Offer saved, but the storefront widget could not be updated (${sync.error}). Press Save again to retry.`,
+    };
+  }
 
   // An active offer only discounts at checkout once the automatic app
   // discount backed by our function exists. Create it on first activation;
