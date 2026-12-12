@@ -393,6 +393,9 @@ export default function OfferEditor() {
     useState<VariantPickerType>("dropdown");
   const [draftSwatchSize, setDraftSwatchSize] = useState(36);
   const [draftOption, setDraftOption] = useState("");
+  const [draftOtherType, setDraftOtherType] = useState<"dropdown" | "button">(
+    "button",
+  );
   const [draftSwatchImages, setDraftSwatchImages] = useState<
     Record<string, string>
   >({});
@@ -452,6 +455,7 @@ export default function OfferEditor() {
     setDraftOption(theme.swatchOption || (productOptions[0]?.name ?? ""));
     setDraftSwatchColors({ ...theme.swatchColors });
     setDraftSwatchImages({ ...theme.swatchImages });
+    setDraftOtherType(theme.otherPickerType);
     setSwatchModalOpen(true);
   };
   const applySwatchModal = () => {
@@ -462,6 +466,7 @@ export default function OfferEditor() {
       swatchOption: productOptions.length > 0 ? draftOption : current.swatchOption,
       swatchColors: draftSwatchColors,
       swatchImages: draftSwatchImages,
+      otherPickerType: draftOtherType,
     }));
     setSwatchModalOpen(false);
   };
@@ -1962,6 +1967,16 @@ export default function OfferEditor() {
                 onChange={(v) => setDraftPickerType(v as VariantPickerType)}
                 helpText="How each item's variant picker looks in the bars."
               />
+              <Select
+                label="Other options (size, fit…)"
+                options={[
+                  { label: "Button swatch", value: "button" },
+                  { label: "Default dropdown", value: "dropdown" },
+                ]}
+                value={draftOtherType}
+                onChange={(v) => setDraftOtherType(v as "dropdown" | "button")}
+                helpText="Style for options that don't get swatches. Buttons suit sizes."
+              />
               {draftPickerType !== "dropdown" && (
                 <RangeSlider
                   label="Swatch size"
@@ -2099,7 +2114,11 @@ export default function OfferEditor() {
                 Preview
               </Text>
               <SwatchPreview
-                theme={theme}
+                theme={{
+                  ...theme,
+                  swatchOption: swatchOptionName,
+                  otherPickerType: draftOtherType,
+                }}
                 pickerType={draftPickerType}
                 swatchSize={draftSwatchSize}
                 optionName={swatchOptionName}
@@ -2152,7 +2171,13 @@ function VariantPickerMock({
   images?: Record<string, string>;
 }) {
   const vals = values.length > 0 ? values : SAMPLE_VALUES;
-  if (theme.swatchOption && optionName !== theme.swatchOption) pickerType = "dropdown";
+  // Options that don't get swatches (everything but the chosen swatch option,
+  // or everything when the picker type is "dropdown") use the "other" style.
+  if (
+    pickerType === "dropdown" ||
+    (theme.swatchOption && optionName !== theme.swatchOption)
+  )
+    pickerType = theme.otherPickerType;
   const swatchColor = (v: string) => colors?.[v] || colorFor(v);
   return (
     <div

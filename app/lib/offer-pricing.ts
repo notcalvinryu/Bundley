@@ -153,6 +153,7 @@ export type WidgetTheme = ThemeColors & {
   variantPickerType: VariantPickerType; // how the per-item pickers render (dropdown/color/button)
   swatchSize: number; // swatch size in px (used by color/button picker types)
   swatchImages: Record<string, string>; // option value -> Shopify-hosted image URL for image swatches
+  otherPickerType: "dropdown" | "button"; // style for options that don't get swatches (size, fit…)
   swatchOption: string; // option name that gets swatches ("" = every option); others stay dropdowns
   swatchColors: Record<string, string>; // option value -> hex color for color swatches
 
@@ -230,6 +231,7 @@ export const DEFAULT_THEME: WidgetTheme = {
   variantPickerType: "dropdown",
   swatchSize: 36,
   swatchOption: "",
+  otherPickerType: "button",
   swatchImages: {},
   swatchColors: {},
   visibilityScope: "SPECIFIC",
@@ -347,6 +349,8 @@ export function normalizeTheme(partial?: Partial<WidgetTheme> | null): WidgetThe
       }
       result.swatchImages = images;
     }
+    if (partial.otherPickerType === "dropdown" || partial.otherPickerType === "button")
+      result.otherPickerType = partial.otherPickerType;
     if (typeof partial.swatchOption === "string")
       result.swatchOption = partial.swatchOption.trim().slice(0, 80);
     if (partial.swatchColors && typeof partial.swatchColors === "object") {
