@@ -572,10 +572,21 @@
                 {%- assign gift_qty = gift_qty | times: add_qty -%}
               {%- endif -%}
               <div class="qb-gift">
-                {%- if gift.imageUrl != blank -%}
+                {%- assign gift_product = nil -%}
+                {%- if gift.handle != blank -%}{%- assign gift_product = all_products[gift.handle] -%}{%- endif -%}
+                {%- if gift_product and gift_product.featured_media -%}
                   <img
                     class="qb-gift__img"
-                    src="{{ gift.imageUrl }}"
+                    src="{{ gift_product.featured_media | image_url: width: 80 }}"
+                    alt=""
+                    width="28"
+                    height="28"
+                    loading="lazy"
+                  >
+                {%- elsif gift.imageUrl != blank -%}
+                  <img
+                    class="qb-gift__img"
+                    src="{{ gift.imageUrl | escape }}"
                     alt=""
                     width="28"
                     height="28"
@@ -588,11 +599,8 @@
                   fall back to the metafield's stored price for older offers.
                 {%- endcomment -%}
                 {%- assign gift_unit_cents = 0 -%}
-                {%- if gift.handle != blank -%}
-                  {%- assign gift_product = all_products[gift.handle] -%}
-                  {%- if gift_product -%}
-                    {%- assign gift_unit_cents = gift_product.selected_or_first_available_variant.price -%}
-                  {%- endif -%}
+                {%- if gift_product -%}
+                  {%- assign gift_unit_cents = gift_product.selected_or_first_available_variant.price -%}
                 {%- endif -%}
                 {%- if gift_unit_cents == 0 and gift.price > 0 -%}
                   {%- assign gift_unit_cents = gift.price | times: 100 | round -%}
@@ -620,6 +628,7 @@
               {%- if gift.perUnit -%}{%- assign ao_qty = ao_qty | times: add_qty -%}{%- endif -%}
               {%- assign ao_variant_id = gift.variantId | split: '/' | last -%}
               {%- assign ao_unit_cents = 0 -%}
+              {%- assign ao_product = nil -%}
               {%- if gift.handle != blank -%}
                 {%- assign ao_product = all_products[gift.handle] -%}
                 {%- if ao_product -%}
@@ -645,8 +654,10 @@
               {%- endif -%}
               <label class="qb-addon" data-qb-addon data-qb-addon-variant="{{ ao_variant_id }}" data-qb-addon-qty="{{ ao_qty }}">
                 <input type="checkbox" class="qb-addon__check" {% if gift.checkedByDefault %}checked{% endif %}>
-                {%- if gift.imageUrl != blank -%}
-                  <img class="qb-addon__img" src="{{ gift.imageUrl }}" alt="" width="36" height="36" loading="lazy">
+                {%- if ao_product and ao_product.featured_media -%}
+                  <img class="qb-addon__img" src="{{ ao_product.featured_media | image_url: width: 80 }}" alt="" width="36" height="36" loading="lazy">
+                {%- elsif gift.imageUrl != blank -%}
+                  <img class="qb-addon__img" src="{{ gift.imageUrl | escape }}" alt="" width="36" height="36" loading="lazy">
                 {%- endif -%}
                 <span class="qb-addon__label">Add {% if ao_qty > 1 %}{{ ao_qty }}× {% endif %}{{ gift.title | escape }}</span>
                 {%- if ao_full_cents > 0 -%}

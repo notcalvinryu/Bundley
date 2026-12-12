@@ -184,7 +184,7 @@
   min-width: var(--qb-swatch-size, 36px);
   padding: 0 14px;
   height: calc(var(--qb-swatch-size, 36px) * 0.78);
-  border-radius: 8px;
+  border-radius: 0;
   font-size: 0.86em;
   font-weight: 600;
   color: var(--qb-label, #1a1a1a);
@@ -202,7 +202,7 @@
   height: var(--qb-swatch-size, 36px);
   padding: 0;
   overflow: hidden;
-  border-radius: 8px;
+  border-radius: 0;
   background: #fff;
   border: 1.5px solid var(--qb-border, #e3e3e3);
 }
